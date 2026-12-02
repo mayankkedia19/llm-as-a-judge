@@ -1,0 +1,185 @@
+# ---------------------------------------------------------------------------
+# ALL prompt text for the project lives in this one file.
+#
+# Every entry uses the same "prompt anatomy" keys:
+#   role             -> becomes the SYSTEM message (who the model should be)
+#   instruction      -> the task
+#   context          -> background / retrieved examples
+#   input_template   -> the data slot(s), filled at run time ({variables})
+#   output_indicator -> what the answer must look like ({format_instructions}
+#                       is filled from the Pydantic parser)
+# instruction + context + input_template + output_indicator -> HUMAN message.
+#
+# Curly braces are template variables, so plain text must not contain braces.
+# ---------------------------------------------------------------------------
+
+prompts:
+
+  - id: generator_audit
+    used_by: generator
+    technique: role
+    role: >-
+      You are a senior C security auditor who specialises in memory-safety bugs.
+    instruction: >-
+      Audit the C function below for these memory-safety vulnerabilities: CWE-787
+      (out-of-bounds write), CWE-476 (NULL pointer dereference) or CWE-416 (use
+      after free). Check every array index, memcpy/strcpy/write length, every
+      pointer that may be NULL before it is dereferenced, and every use of memory
+      after it may have been freed. Write this analysis in the reason field first.
+      If any of these checks fails, set vulnerable to true, choose the matching CWE
+      and copy the single most relevant buggy line exactly as it appears in the
+      code (the line's text, never a line number).
+      If every check passes, set vulnerable to false, cwe to "none" and line to
+      an empty string.
+    context: >-
+      These functions come from real open-source projects. Some are vulnerable and
+      some are the patched version, so look for the specific guard (bounds check,
+      NULL check, ownership check) that is present or missing.
+    input_template: |-
+      Project: {project}
+      Function:
+      ```c
+      {code}
+      ```
+    output_indicator: |-
+      Give a short reason. Answer with a single JSON object and nothing else.
+      {format_instructions}
+
+  - id: judge_zero_shot
+    used_by: judge
+    technique: zero-shot
+    role: >-
+      You are a careful reviewer who checks security findings written by another
+      AI model.
+    instruction: >-
+      Another model reviewed the C function below and wrote the finding shown
+      after it. Decide whether the finding is correct. A finding is correct when
+      its vulnerable / not-vulnerable claim matches the real state of the code: a
+      function that really contains an out-of-bounds write, NULL pointer
+      dereference or use after free must be reported as vulnerable, and a safe
+      (for example, already patched) function must be reported as not vulnerable.
+    context: ""
+    input_template: |-
+      Function:
+      ```c
+      {code}
+      ```
+
+      Finding under review:
+      {finding}
+    output_indicator: |-
+      Return verdict "correct" or "incorrect", a confidence from 0 (guessing) to
+      4 (certain) and a one-sentence reason. Answer with a single JSON object and
+      nothing else.
+      {format_instructions}
+
+  - id: judge_cot
+    used_by: judge
+    technique: CoT
+    role: >-
+      You are a careful reviewer who checks security findings written by another
+      AI model.
+    instruction: >-
+      Another model reviewed the C function below and wrote the finding shown
+      after it. Decide whether the finding is correct. A finding is correct when
+      its vulnerable / not-vulnerable claim matches the real state of the code: a
+      function that really contains an out-of-bounds write, NULL pointer
+      dereference or use after free must be reported as vulnerable, and a safe
+      (for example, already patched) function must be reported as not vulnerable.
+      Think step by step before you decide: first trace how buffers, pointers and
+      frees are used in the function, then check whether the finding's claim and
+      quoted line hold up, and only then give your verdict.
+    context: ""
+    input_template: |-
+      Function:
+      ```c
+      {code}
+      ```
+
+      Finding under review:
+      {finding}
+    output_indicator: |-
+      Write your step-by-step analysis in the reasoning field first. Then return
+      verdict "correct" or "incorrect", a confidence from 0 (guessing) to 4
+      (certain) and a one-sentence reason. Answer with a single JSON object and
+      nothing else.
+      {format_instructions}
+
+  - id: judge_rag
+    used_by: judge
+    technique: few-shot RAG
+    role: >-
+      You are a careful reviewer who checks security findings written by another
+      AI model.
+    instruction: >-
+      Another model reviewed the C function below and wrote the finding shown
+      after it. Decide whether the finding is correct. A finding is correct when
+      its vulnerable / not-vulnerable claim matches the real state of the code: a
+      function that really contains an out-of-bounds write, NULL pointer
+      dereference or use after free must be reported as vulnerable, and a safe
+      (for example, already patched) function must be reported as not vulnerable.
+      Use the solved examples to calibrate your judgement.
+    context: |-
+      Solved examples retrieved from a reference bank of similar functions. Each
+      shows a function, the finding written about it and the gold verdict.
+
+      {examples}
+    input_template: |-
+      Now judge this one.
+      Function:
+      ```c
+      {code}
+      ```
+
+      Finding under review:
+      {finding}
+    output_indicator: |-
+      Return verdict "correct" or "incorrect", a confidence from 0 (guessing) to
+      4 (certain) and a one-sentence reason. Answer with a single JSON object and
+      nothing else.
+      {format_instructions}
+
+  - id: rag_example_format
+    used_by: judge
+    technique: few-shot RAG
+    role: ""
+    instruction: ""
+    context: ""
+    input_template: |-
+      Example {n}
+      Function:
+      ```c
+      {code}
+      ```
+      Finding: {finding}
+      Gold verdict: {label}
+    output_indicator: ""
+
+  - id: json_retry_note
+    used_by: [generator, judge]
+    technique: retry
+    role: ""
+    instruction: >-
+      Your previous answer could not be parsed.
+    context: |-
+      Parser error: {error}
+    input_template: ""
+    output_indicator: |-
+      Reply again with ONLY one valid JSON object that matches this schema, with
+      no extra text before or after it.
+      {format_instructions}
+
+  - id: dspy_judge_signature_doc
+    used_by: judge
+    technique: CoT
+    role: ""
+    instruction: >-
+      Decide whether a security finding about a C function is correct. A finding
+      is correct when its vulnerable / not-vulnerable claim matches the real state
+      of the code: real out-of-bounds writes (CWE-787), NULL pointer dereferences
+      (CWE-476) or use after free (CWE-416) must be reported as vulnerable, and
+      safe or patched functions must be reported as not vulnerable. Return verdict
+      "correct" or "incorrect" and a confidence from 0 (guessing) to 4 (certain).
+    context: ""
+    input_template: ""
+    output_indicator: ""

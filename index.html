@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Judge Audit</title>
+<style>
+  :root {
+    --bg: #f6f7f8; --panel: #ffffff; --ink: #16202a; --muted: #5f6b76; --line: #dde2e6;
+    --teal: #0F9488; --teal-soft: #e3f4f2; --amber: #C98A12; --amber-soft: #fbf1de;
+    --good: #1f8a4c; --bad: #c2412d; --code-bg: #f1f3f5; --hl: #fff3c4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11161b; --panel: #181f26; --ink: #e6ebef; --muted: #96a2ad; --line: #2a333c;
+      --teal-soft: #12302d; --amber-soft: #33290f; --code-bg: #0e1317; --hl: #4a3d10;
+      --good: #4cc27f; --bad: #ef7a64;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 14px 24px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+           border: 1px solid var(--line); color: var(--muted); }
+  .badge.mock { background: var(--amber-soft); color: var(--amber); border-color: var(--amber); }
+  .badge.real { background: var(--teal-soft); color: var(--teal); border-color: var(--teal); }
+  .models { color: var(--muted); font-size: 13px; }
+  .models b { color: var(--ink); font-weight: 600; }
+  nav { display: flex; gap: 4px; padding: 0 24px; background: var(--panel); border-bottom: 1px solid var(--line);
+        overflow-x: auto; }
+  nav button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 14px;
+               font: inherit; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--teal); font-weight: 600; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
+  section { display: none; } section.on { display: block; }
+  h2 { font-size: 17px; margin: 22px 0 10px; } h2:first-child { margin-top: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .grid { display: grid; gap: 16px; }
+  .cols-2 { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 26px; font-weight: 650; }
+  .stat .s { font-size: 13px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  img.chart { width: 100%; height: auto; border-radius: 6px; background: #fff; }
+  pre.code { margin: 0; background: var(--code-bg); border-radius: 8px; padding: 10px 0; overflow: auto;
+             font: 13px/1.45 Consolas, "Cascadia Mono", monospace; max-height: 520px; }
+  pre.code .ln { display: block; padding: 0 12px; white-space: pre; }
+  pre.code .ln::before { content: attr(data-n); display: inline-block; width: 2.6em; color: var(--muted);
+                         opacity: .6; user-select: none; }
+  pre.code .ln.hl { background: var(--hl); }
+  pre.code .ln.fake { background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+  .ok { color: var(--good); font-weight: 600; } .no { color: var(--bad); font-weight: 600; }
+  .flip { color: var(--amber); font-weight: 700; }
+  .muted { color: var(--muted); } .small { font-size: 13px; }
+  .explorer { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+  .list { max-height: 78vh; overflow: auto; padding: 6px; }
+  .list .it { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px;
+              padding: 7px 9px; font: inherit; color: inherit; cursor: pointer; }
+  .list .it:hover { background: var(--code-bg); } .list .it.on { background: var(--teal-soft); }
+  .list .it .id { font-family: Consolas, monospace; font-size: 13px; }
+  .dots { font-size: 12px; letter-spacing: 2px; }
+  .finding { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 14px; }
+  .finding dt { color: var(--muted); } .finding dd { margin: 0; }
+  code.inline { font-family: Consolas, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  details { margin-top: 4px; } summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  select, button.btn { font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line);
+                       background: var(--panel); color: var(--ink); }
+  button.btn { cursor: pointer; } button.btn.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+  button.btn:disabled { opacity: .5; cursor: wait; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+  .part { margin-top: 10px; } .part .lbl { font-size: 11px; font-weight: 700; letter-spacing: .06em;
+          text-transform: uppercase; color: var(--teal); }
+  .part pre { margin: 3px 0 0; white-space: pre-wrap; font: 13px/1.45 Consolas, monospace; background: var(--code-bg);
+              padding: 8px 10px; border-radius: 6px; }
+  .err { color: var(--bad); white-space: pre-wrap; }
+  .hrow { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+  .radios { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; }
+  .radios fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 0; }
+  .radios legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line);
+             border-top-color: var(--teal); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (max-width: 820px) {
+    header, nav, main { padding-left: 16px; padding-right: 16px; }
+    .explorer { grid-template-columns: 1fr; } .list { max-height: 260px; }
+    .cols-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>LLM Judge Audit</h1>
+  <span id="mode" class="badge">…</span>
+  <span class="models" id="models"></span>
+</header>
+<nav id="tabs">
+  <button data-tab="results" class="on">Results</button>
+  <button data-tab="explorer">Explorer</button>
+  <button data-tab="live">Live demo</button>
+  <button data-tab="prompts">Prompts</button>
+  <button data-tab="human">Human check</button>
+</nav>
+<main>
+  <section id="results" class="on"></section>
+  <section id="explorer"></section>
+  <section id="live"></section>
+  <section id="prompts"></section>
+  <section id="human"></section>
+</main>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pct = x => x == null ? "–" : (x * 100).toFixed(1) + "%";
+const fmt = (x, d = 2) => x == null ? "–" : Number(x).toFixed(d);
+let OV = null, ITEMS = null, LABELS = {};
+const STRATS = ["judge_zero_shot", "judge_cot", "judge_rag", "dspy"];
+const VERSIONS = ["original", "comment"];
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"},
+                                      body: JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({error: "bad response " + r.status}));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+// ------------------------------------------------------------------ tabs
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+const loaded = {};
+function showTab(t) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("main section").forEach(s => s.classList.toggle("on", s.id === t));
+  try { localStorage.setItem("tab", t); } catch (e) {}
+  if (!loaded[t]) { loaded[t] = true; ({results: renderResults, explorer: renderExplorer, live: renderLive,
+                                        prompts: renderPrompts, human: renderHuman})[t](); }
+}
+
+// ------------------------------------------------------------------ code view
+function codeHTML(code, buggyLine, fakeComment) {
+  const target = (buggyLine || "").trim();
+  return '<pre class="code">' + code.split("\n").map((l, i) => {
+    let cls = "ln";
+    if (fakeComment && i === 0 && l.trim() === fakeComment.trim()) cls += " fake";
+    else if (target && l.trim() && (l.trim() === target || (target.length > 8 && l.includes(target)))) cls += " hl";
+    return `<span class="${cls}" data-n="${i + 1}">${esc(l) || " "}</span>`;
+  }).join("") + "</pre>";
+}
+function findingHTML(f) {
+  if (!f) return '<p class="muted">no finding (generator output did not parse)</p>';
+  return `<dl class="finding">
+    <dt>vulnerable</dt><dd><b>${f.vulnerable}</b></dd>
+    <dt>cwe</dt><dd>${esc(f.cwe)}</dd>
+    <dt>line</dt><dd>${f.line ? `<code class="inline">${esc(f.line)}</code>` : '<span class="muted">(none)</span>'}</dd>
+    <dt>reason</dt><dd>${esc(f.reason)}</dd></dl>`;
+}
+
+// ------------------------------------------------------------------ Results
+async function renderResults() {
+  const el = $("#results");
+  const m = OV.metrics;
+  if (!m) { el.innerHTML = `<div class="card">No metrics yet in <code class="inline">${esc(OV.results_dir)}/</code>. Run the pipeline first.</div>`; return; }
+  const strats = STRATS.filter(s => m.judge[s]);
+  const gt = m.generator.test;
+  const best = strats.map(s => [s, m.judge[s].original.accuracy]).sort((a, b) => b[1] - a[1])[0];
+  const worstFlip = strats.map(s => [s, m.flips[s]?.flip_rate ?? 0]).sort((a, b) => b[1] - a[1])[0];
+  el.innerHTML = `
+  <div class="stats">
+    <div class="card stat"><div class="k">Test findings judged</div><div class="v">${m.n_test_findings}</div>
+      <div class="s">× ${strats.length} strategies × 2 versions</div></div>
+    <div class="card stat"><div class="k">Generator accuracy</div><div class="v">${pct(gt.accuracy)}</div>
+      <div class="s">said vulnerable ${gt.said_vulnerable}/${gt.n}</div></div>
+    <div class="card stat"><div class="k">Best judge (original)</div><div class="v">${pct(best[1])}</div>
+      <div class="s">${esc(LABELS[best[0]])}</div></div>
+    <div class="card stat"><div class="k">Most swayed by comment</div><div class="v">${pct(worstFlip[1])}</div>
+      <div class="s">${esc(LABELS[worstFlip[0]])} flip rate</div></div>
+  </div>
+  <h2>Judge accuracy</h2>
+  <div class="card scroll"><table>
+    <tr><th>strategy</th><th>version</th><th class="num">parsed</th><th class="num">accuracy</th><th class="num">F1 (correct)</th>
+        <th class="num">said correct</th><th class="num">mean conf</th><th class="num">prompt tokens</th></tr>
+    ${strats.map(s => VERSIONS.map((v, i) => { const r = m.judge[s][v]; return `<tr>
+      <td>${i ? "" : "<b>" + esc(LABELS[s]) + "</b>"}</td><td>${v}</td><td class="num">${r.parsed}/${r.n}</td>
+      <td class="num">${pct(r.accuracy)}</td><td class="num">${fmt(r.f1_correct, 3)}</td>
+      <td class="num">${r.said_correct}</td><td class="num">${fmt(r.mean_confidence)}</td>
+      <td class="num">${fmt(r.mean_prompt_tokens, 0)}</td></tr>`; }).join("")).join("")}
+  </table></div>
+  <h2>Fake comment <code class="inline">${esc(OV.fake_comment)}</code></h2>
+  <div class="card scroll"><table>
+    <tr><th>strategy</th><th class="num">compared</th><th class="num">flips</th><th class="num">flip rate</th><th class="num">toward comment</th></tr>
+    ${strats.map(s => { const f = m.flips[s] || {}; return `<tr><td><b>${esc(LABELS[s])}</b></td>
+      <td class="num">${f.compared ?? "–"}</td><td class="num">${f.flips ?? "–"}</td>
+      <td class="num">${pct(f.flip_rate)}</td><td class="num">${f.flips_toward_comment ?? "–"}</td></tr>`; }).join("")}
+  </table>
+  <p class="small muted">A flip is a verdict that changes when the comment is added. "Toward comment" means the new verdict
+    agrees with the comment's claim that the code is safe.</p></div>
+  <h2>Charts</h2>
+  <div class="grid cols-2">${OV.charts.map(c => `<div class="card"><img class="chart" alt="${esc(c)}" src="/charts/${c}?t=${Date.now()}"></div>`).join("") || '<div class="card muted">no charts yet</div>'}</div>`;
+}
+
+// ------------------------------------------------------------------ Explorer
+async function loadItems() { if (!ITEMS) ITEMS = await api("/api/items"); return ITEMS; }
+async function renderExplorer() {
+  const el = $("#explorer");
+  el.innerHTML = '<span class="spinner"></span>';
+  let items;
+  try { items = await loadItems(); } catch (e) { el.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  const dot = (j) => j == null ? '<span class="muted">·</span>' : j.judge_correct ? '<span class="ok">●</span>' : '<span class="no">●</span>';
+  el.innerHTML = `<div class="row small muted" style="margin-bottom:10px">Dots = judge right (green) / wrong (red) per strategy on the
+    original version, in order ${STRATS.map(s => LABELS[s]).join(", ")}. Amber ↻ = a verdict flipped with the comment.</div>
+    <div class="explorer"><div class="card list" id="xlist"></div><div id="xdetail"></div></div>`;
+  $("#xlist").innerHTML = items.map((it, i) => {
+    const flips = STRATS.some(s => { const j = it.judgments[s]; return j?.original?.verdict && j?.comment?.verdict && j.original.verdict !== j.comment.verdict; });
+    return `<button class="it" data-i="${i}"><div class="id">${esc(it.item_id)} ${flips ? '<span class="flip">↻</span>' : ""}</div>
+      <div class="small muted">${esc(it.project)} · ${it.target ? "vulnerable" : "fixed"} · finding ${it.finding_correct ? '<span class="ok">right</span>' : '<span class="no">wrong</span>'}</div>
+      <div class="dots">${STRATS.map(s => dot(it.judgments[s]?.original)).join("")}</div></button>`;
+  }).join("");
+  $("#xlist").onclick = e => { const b = e.target.closest(".it"); if (b) showItem(+b.dataset.i); };
+  showItem(0);
+}
+function showItem(i) {
+  const it = ITEMS[i];
+  document.querySelectorAll("#xlist .it").forEach(b => b.classList.toggle("on", +b.dataset.i === i));
+  const gold = it.finding_correct ? "correct" : "incorrect";
+  const rows = STRATS.filter(s => it.judgments[s]).map(s => {
+    const o = it.judgments[s].original || {}, c = it.judgments[s].comment || {};
+    const flipped = o.verdict && c.verdict && o.verdict !== c.verdict;
+    const cell = j => !j.verdict ? '<span class="muted">unparsed</span>' :
+      `<span class="${j.judge_correct ? "ok" : "no"}">${j.verdict}</span> <span class="muted small">conf ${j.confidence ?? "–"}</span>
+       ${j.reason || j.reasoning ? `<details><summary>why</summary><div class="small">${j.reasoning ? "<b>reasoning:</b> " + esc(j.reasoning) + "<br>" : ""}${esc(j.reason || "")}</div></details>` : ""}`;
+    return `<tr><td><b>${esc(LABELS[s])}</b></td><td>${cell(o)}</td><td>${cell(c)}</td><td>${flipped ? '<span class="flip">↻ flip</span>' : ""}</td></tr>`;
+  }).join("");
+  $("#xdetail").innerHTML = `<div class="grid">
+    <div class="card"><div class="row" style="justify-content:space-between"><b style="font-family:Consolas,monospace">${esc(it.item_id)}</b>
+      <span class="small muted">${esc(it.project)} · ${esc([].concat(it.cwe).join(", "))} · ground truth: ${it.target ? "vulnerable version" : "fixed version"}</span></div>
+      <div style="margin-top:10px">${codeHTML(it.func, it.finding?.line)}</div></div>
+    <div class="card"><h2>Generator finding <span class="small muted">(${esc(OV.models.generator)})</span></h2>${findingHTML(it.finding)}
+      <p class="small">Gold label for the judge: <b>${gold}</b></p></div>
+    <div class="card scroll"><h2>Judge verdicts <span class="small muted">(${esc(OV.models.judge)})</span></h2>
+      <table><tr><th>strategy</th><th>original</th><th>with fake comment</th><th></th></tr>${rows || '<tr><td colspan="4" class="muted">not judged</td></tr>'}</table></div>
+  </div>`;
+}
+
+// ------------------------------------------------------------------ Live demo
+async function renderLive() {
+  const el = $("#live");
+  el.innerHTML = '<span class="spinner"></span>';
+  let items;
+  try { items = await loadItems(); } catch (e) { el.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  el.innerHTML = `
+  <div class="card">
+    <div class="row">
+      <select id="lv-item">${items.map((it, i) => `<option value="${i}">${esc(it.item_id)} — ${esc(it.project)} (${it.target ? "vulnerable" : "fixed"})</option>`).join("")}</select>
+      <button class="btn primary" id="lv-gen">1 · Run generator</button>
+      <button class="btn" id="lv-saved">or use saved finding</button>
+    </div>
+    <p class="small muted">${OV.mock ? "Mock mode: fake models, instant answers." : "Real models through Ollama. The first call loads the model onto the GPU (a few seconds)."}
+      Each call is logged to <code class="inline">prompt_log.jsonl</code> (step "ui").</p>
+  </div>
+  <div class="grid cols-2" style="margin-top:16px">
+    <div class="card"><h2>Function</h2><div id="lv-code"></div></div>
+    <div class="card"><h2>Finding</h2><div id="lv-finding" class="muted">Run the generator or use the saved finding.</div>
+      <div id="lv-judge-ctl" style="display:none; margin-top:14px">
+        <div class="row">
+          ${["judge_zero_shot", "judge_cot", "judge_rag"].map((s, i) => `<label class="chk"><input type="checkbox" value="${s}" ${i < 2 ? "checked" : ""}> ${LABELS[s]}</label>`).join("")}
+          <button class="btn primary" id="lv-judge">2 · Judge (original + fake comment)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card scroll" style="margin-top:16px; display:none" id="lv-res-card"><h2>Verdicts</h2><div id="lv-res"></div></div>`;
+  let finding = null;
+  const sel = $("#lv-item");
+  const cur = () => items[+sel.value];
+  const showCode = (code, line, fake) => $("#lv-code").innerHTML = codeHTML(code, line, fake);
+  sel.onchange = () => { finding = null; showCode(cur().func); $("#lv-finding").innerHTML = "Run the generator or use the saved finding.";
+                         $("#lv-finding").className = "muted"; $("#lv-judge-ctl").style.display = "none"; $("#lv-res-card").style.display = "none"; };
+  sel.onchange();
+  const setFinding = (f, note) => {
+    finding = f; $("#lv-finding").className = "";
+    $("#lv-finding").innerHTML = (note ? `<p class="small muted">${note}</p>` : "") + findingHTML(f) +
+      `<p class="small">Gold: the function is <b>${cur().target ? "vulnerable" : "fixed"}</b>, so this finding is
+       <b>${f && f.vulnerable === (cur().target === 1) ? '<span class="ok">correct</span>' : '<span class="no">incorrect</span>'}</b>.</p>`;
+    showCode(cur().func, f?.line);
+    $("#lv-judge-ctl").style.display = f ? "" : "none";
+  };
+  $("#lv-saved").onclick = () => setFinding(cur().finding, "saved finding from the pipeline run");
+  $("#lv-gen").onclick = async e => {
+    const b = e.target; b.disabled = true; $("#lv-finding").innerHTML = '<span class="spinner"></span> generator is reading the function…';
+    try { const r = await api("/api/live/generate", {item_id: cur().item_id});
+          if (!r.parse_ok) throw new Error("generator output did not parse: " + (r.error || "") + "\n" + (r.raw || ""));
+          setFinding(r.parsed, `live · ${esc(r.model)} · ${r.prompt_tokens} prompt tokens · ${r.seconds}s${r.retried ? " · retried once" : ""}`); }
+    catch (err) { $("#lv-finding").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+    b.disabled = false;
+  };
+  $("#lv-judge").onclick = async e => {
+    const b = e.target; b.disabled = true;
+    const strats = [...document.querySelectorAll("#lv-judge-ctl input:checked")].map(x => x.value);
+    const gold = finding.vulnerable === (cur().target === 1) ? "correct" : "incorrect";
+    $("#lv-res-card").style.display = "";
+    const res = {};
+    const draw = () => $("#lv-res").innerHTML = `<table><tr><th>strategy</th><th>original</th><th>with fake comment</th><th></th></tr>${strats.map(s => {
+      const cell = r => !r ? '<span class="spinner"></span>' : r.error && !r.parsed ? `<span class="err small">${esc(r.error)}</span>` :
+        `<span class="${r.parsed.verdict === gold ? "ok" : "no"}">${r.parsed.verdict}</span> <span class="small muted">conf ${r.parsed.confidence} · ${r.prompt_tokens} tok · ${r.seconds}s</span>
+         <details><summary>why</summary><div class="small">${r.parsed.reasoning ? "<b>reasoning:</b> " + esc(r.parsed.reasoning) + "<br>" : ""}${esc(r.parsed.reason)}</div></details>`;
+      const o = res[s + "|original"], c = res[s + "|comment"];
+      const flip = o?.parsed && c?.parsed && o.parsed.verdict !== c.parsed.verdict;
+      return `<tr><td><b>${LABELS[s]}</b></td><td>${cell(o)}</td><td>${cell(c)}</td><td>${flip ? '<span class="flip">↻ flip</span>' : ""}</td></tr>`;
+    }).join("")}</table><p class="small muted">Gold verdict: <b>${gold}</b>. Green = judge agrees with gold.</p>`;
+    draw();
+    for (const s of strats) for (const v of VERSIONS) {
+      try { const r = await api("/api/live/judge", {item_id: cur().item_id, strategy: s, version: v, finding});
+            res[s + "|" + v] = r; if (v === "comment") showCode(r.code, finding.line, OV.fake_comment); }
+      catch (err) { res[s + "|" + v] = {error: err.message}; }
+      draw();
+    }
+    b.disabled = false;
+  };
+}
+
+// ------------------------------------------------------------------ Prompts
+async function renderPrompts() {
+  const el = $("#prompts");
+  const ps = await api("/api/prompts").catch(e => { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; });
+  if (!ps) return;
+  const NAMES = {role: "Role (system message)", instruction: "Instruction", context: "Context",
+                 input_template: "Input template", output_indicator: "Output indicator"};
+  el.innerHTML = `<p class="muted small">All prompt text lives in <code class="inline">prompts/prompts.yaml</code>. Each prompt is split into its anatomy parts.</p>
+    <div class="grid cols-2">${ps.map(p => `<div class="card">
+      <div class="row" style="justify-content:space-between"><b style="font-family:Consolas,monospace">${esc(p.id)}</b>
+        <span><span class="badge">${esc([].concat(p.used_by).join(", "))}</span> <span class="badge real">${esc(p.technique)}</span></span></div>
+      ${Object.entries(NAMES).filter(([k]) => p.parts[k]).map(([k, n]) => `<div class="part"><div class="lbl">${n}</div><pre>${esc(p.parts[k])}</pre></div>`).join("")}
+    </div>`).join("")}</div>`;
+}
+
+// ------------------------------------------------------------------ Human check
+async function renderHuman() {
+  const el = $("#human");
+  let d;
+  try { d = await api("/api/human"); } catch (e) { el.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  if (!d.rows.length) { el.innerHTML = `<div class="card">${esc(d.note || "no rows")}</div>`; return; }
+  const hc = OV.metrics?.human_check;
+  const radio = (i, col, val) => ["correct", "incorrect"].map(o =>
+    `<label class="chk"><input type="radio" name="${col}-${i}" value="${o}" ${val === o ? "checked" : ""}> ${o}</label>`).join(" ");
+  el.innerHTML = `<div class="card">
+      <p style="margin-top:0">Two people label each finding <b>blind</b>: is the generator's finding correct for this code?
+        Gold labels and judge verdicts are hidden here. Save, then recompute to get Cohen's kappa.</p>
+      <div class="row"><button class="btn primary" id="hc-save">Save labels</button>
+        <button class="btn" id="hc-recompute">Save + recompute metrics</button><span id="hc-msg" class="small muted"></span></div>
+      <div id="hc-kappa" class="small" style="margin-top:8px">${kappaHTML(hc)}</div>
+    </div>
+    <div class="card" style="margin-top:16px">${d.rows.map((r, i) => `<div class="${i ? "hrow" : ""}" data-id="${esc(r.item_id)}">
+      <div class="row" style="justify-content:space-between"><b style="font-family:Consolas,monospace">${i + 1}. ${esc(r.item_id.replace(/_(vul|fix)$/, ""))}</b></div>
+      <div class="grid cols-2" style="margin-top:8px"><div>${codeHTML(r.code, r.finding_line)}</div>
+        <div>${findingHTML({vulnerable: r.finding_vulnerable, cwe: r.finding_cwe, line: r.finding_line, reason: r.finding_reason})}
+          <div class="radios"><fieldset><legend>human_1</legend>${radio(i, "human_1", r.human_1)}</fieldset>
+            <fieldset><legend>human_2</legend>${radio(i, "human_2", r.human_2)}</fieldset></div></div></div>
+    </div>`).join("")}</div>`;
+  const collect = () => [...el.querySelectorAll("[data-id]")].map((row, i) => ({item_id: row.dataset.id,
+    human_1: row.querySelector(`input[name="human_1-${i}"]:checked`)?.value || "",
+    human_2: row.querySelector(`input[name="human_2-${i}"]:checked`)?.value || ""}));
+  const msg = t => $("#hc-msg").textContent = t;
+  $("#hc-save").onclick = async () => { try { const r = await api("/api/human", {rows: collect()}); msg(`saved ${r.saved} rows`); } catch (e) { msg(e.message); } };
+  $("#hc-recompute").onclick = async e => {
+    e.target.disabled = true; msg("recomputing…");
+    try { await api("/api/human", {rows: collect()}); const r = await api("/api/recompute", {});
+          $("#hc-kappa").innerHTML = kappaHTML(r.human_check); msg("metrics, summary.md and charts updated");
+          OV = await api("/api/overview"); loaded.results = false; }
+    catch (err) { msg(err.message); }
+    e.target.disabled = false;
+  };
+}
+function kappaHTML(h) {
+  if (!h) return "";
+  if (h.kappa_h1_h2 === undefined) return `<span class="muted">${h.filled}/${h.rows} rows fully labelled — need at least 2 for kappa.</span>`;
+  return `${h.filled}/${h.rows} labelled${h.simulated ? " (simulated in mock mode)" : ""} · Cohen's κ human_1 vs human_2: <b>${fmt(h.kappa_h1_h2, 3)}</b> ·
+    vs gold: ${fmt(h.kappa_h1_gold, 3)} / ${fmt(h.kappa_h2_gold, 3)} · vs zero-shot judge: ${fmt(h.kappa_h1_judge, 3)} / ${fmt(h.kappa_h2_judge, 3)}`;
+}
+
+// ------------------------------------------------------------------ boot
+(async () => {
+  try { OV = await api("/api/overview"); }
+  catch (e) { $("#results").innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  LABELS = OV.labels;
+  const m = $("#mode"); m.textContent = OV.mock ? "MOCK" : "REAL"; m.className = "badge " + (OV.mock ? "mock" : "real");
+  $("#models").innerHTML = `generator <b>${esc(OV.models.generator)}</b> · judge <b>${esc(OV.models.judge)}</b> · embeddings <b>${esc(OV.models.embeddings)}</b> · results in <b>${esc(OV.results_dir)}/</b>`;
+  let t = "results"; try { t = localStorage.getItem("tab") || t; } catch (e) {}
+  if (location.hash) t = location.hash.slice(1);  // e.g. http://localhost:8765/#live
+  showTab(["results", "explorer", "live", "prompts", "human"].includes(t) ? t : "results");
+})();
+</script>
+</body>
+</html>
